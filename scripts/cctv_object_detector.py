@@ -9,7 +9,7 @@ from collections import defaultdict, deque
 import torch
 
 class CCTVAnalytics:
-    def __init__(self, stream_url, model_path='trained/kendaraan_indonesia_model.pt'):
+    def __init__(self, stream_url, model_path='trained/kendaraan_indonesia_model.pt', target_fps=30):
         self.stream_url = stream_url
         
         # Setup Folder
@@ -25,22 +25,26 @@ class CCTVAnalytics:
         print(f"Loading YOLO model: {model_path}...")
         try:
             self.model = YOLO(f'../models/{model_path}')
-            print("✅ Custom model loaded successfully")
+            print("Custom model loaded successfully")
         except:
             print("⚠️ Model path not found, using standard yolov8n.pt")
             self.model = YOLO(f'../models/pre-trained/yolov8n.pt')
         
-        # Set model ke device
+        # Set model ke device dengan optimisasi
         self.model.to(self.device)
+        if self.device == 'cuda':
+            # Warm-up GPU untuk stabilitas
+            dummy = torch.zeros((1, 3, 640, 640)).to(self.device)
+            _ = self.model.predict(dummy, verbose=False)
+            torch.cuda.empty_cache()
         
-        # IMPORTANT: Print semua class names yang tersedia di model
+        # Print semua class names yang tersedia di model
         print("Available classes in model:")
         for idx, name in self.model.names.items():
             print(f"   Class {idx}: {name}")
         print()
         
         # AUTO-DETECT vehicle classes dari model
-        # Ini akan mencari semua class yang relevan dengan kendaraan
         self.vehicle_class_names = []
         vehicle_keywords = ['bus', 'car', 'jeep', 'motorbike', 'pickup', 'truck', 'van',
                             'motor', 'motorcycle', 'vehicle', 'mobil', 'sepeda', 'truk', 'bis']
@@ -124,20 +128,20 @@ class CCTVAnalytics:
             }
         ]
         
-        # Speed Detection Regions (Multiple regions dengan speed limit berbeda)
+        # Speed Detection Regions
         self.speed_regions = [
             {
                 'name': 'Speed_Zone_Main',
-                'speed_limit': 60,  # km/h
-                'color': (255, 105, 180),  # Pink
+                'speed_limit': 60,
+                'color': (255, 105, 180),
                 'coords': np.array([
                     [4, 359], [545, 521], [937, 583], [1273, 613], [1273, 712], [316, 713], [2, 591]
                 ], np.int32)
             },
             {
                 'name': 'Speed_Zone_Intersection',
-                'speed_limit': 30,  # km/h - lebih rendah di persimpangan
-                'color': (255, 0, 255),  # Magenta
+                'speed_limit': 30,
+                'color': (255, 0, 255),
                 'coords': np.array([
                     [1039, 303], [1114, 315], [1274, 420], [1271, 533], [943, 504]
                 ], np.int32)
@@ -157,9 +161,12 @@ class CCTVAnalytics:
         
         # Speed Tracking
         self.speed_data = {}
-        self.speed_violations = {}  # {region_name: set(track_ids)}
+        self.speed_violations = {}
         for region in self.speed_regions:
             self.speed_violations[region['name']] = set()
+        
+        # KALIBRASI PIXEL-TO-METER
+        self.PIXEL_TO_METER = 25
         
         # Line Crossing Tracking
         self.line_crossed_ids = {line['name']: set() for line in self.counting_lines}
@@ -171,7 +178,7 @@ class CCTVAnalytics:
         self.save_heatmap_interval = 3600
         
         # Track history
-        self.track_history = defaultdict(lambda: deque(maxlen=30))
+        self.track_history = defaultdict(lambda: deque(maxlen=15))
         
         # Performance Metrics
         self.fps_history = deque(maxlen=30)
@@ -179,13 +186,19 @@ class CCTVAnalytics:
         # Detection Statistics
         self.detection_stats = defaultdict(int)
         
+        # FPS LIMITER
+        self.target_fps = target_fps
+        if self.target_fps > 0:
+            self.frame_time_target = 1.0 / self.target_fps
+        else:
+            self.frame_time_target = 0
+        
         self.reset_counters()
 
     def normalize_class_name(self, class_name):
         """Normalisasi nama class untuk handling berbagai format"""
         class_name = class_name.lower()
         
-        # Mapping alternatif nama
         mappings = {
             'motorbike': 'motorcycle',
             'sepeda_motor': 'motorcycle',
@@ -245,23 +258,47 @@ class CCTVAnalytics:
             self.current_hour = now_hour
 
     def calculate_speed(self, track_id, current_pos, current_time):
-        """Estimasi kecepatan berbasis tracking history"""
+        """Estimasi kecepatan dengan buffer dinamis"""
+        # Jika FPS ~30, maxlen 60 berarti menyimpan history 2 detik.
         if track_id not in self.speed_data:
-            self.speed_data[track_id] = deque(maxlen=10)
+            self.speed_data[track_id] = deque(maxlen=60) 
         
         self.speed_data[track_id].append((current_time, current_pos))
         
-        if len(self.speed_data[track_id]) >= 2:
-            t1, pos1 = self.speed_data[track_id][0]
+        # Minimal data points
+        if len(self.speed_data[track_id]) >= 5:
+            # Ambil data terbaru
             t2, pos2 = self.speed_data[track_id][-1]
+            
+            # Cari data lama yang selisih waktunya minimal 0.5 detik
+            found_prev = False
+            t1, pos1 = 0, (0,0)
+            
+            # Loop mundur dari data paling lama
+            for i in range(len(self.speed_data[track_id])):
+                t_check, pos_check = self.speed_data[track_id][i]
+                if t2 - t_check >= 0.5: # Syarat minimal durasi 0.5 detik
+                    t1, pos1 = t_check, pos_check
+                    found_prev = True
+                    break # Ketemu titik yang pas, stop loop
+            
+            # Jika belum ketemu data yang > 0.5 detik (misal baru tracking), 
+            # gunakan data paling awal yang ada, TAPI pastikan selisihnya tidak terlalu kecil
+            if not found_prev:
+                t1, pos1 = self.speed_data[track_id][0]
             
             pixel_distance = np.sqrt((pos2[0] - pos1[0])**2 + (pos2[1] - pos1[1])**2)
             time_diff = t2 - t1
             
-            if time_diff > 0:
-                meter_distance = pixel_distance / 20.0
+            # Ubah threshold time_diff jadi lebih kecil sedikit untuk toleransi
+            if time_diff > 0.3:  
+                meter_distance = pixel_distance / self.PIXEL_TO_METER
                 speed_mps = meter_distance / time_diff
                 speed_kmh = speed_mps * 3.6
+                
+                # Filtering noise kecepatan rendah & tinggi
+                if speed_kmh < 3: return 0 # Filter diam
+                speed_kmh = max(5, min(120, speed_kmh))
                 return speed_kmh
         
         return None
@@ -327,21 +364,19 @@ class CCTVAnalytics:
         print(f"🚨 {violation_type} ALERT: {class_name} in {zone_name}. Evidence saved!")
 
     def process_frame(self, frame):
-        start_time = time.time()
-        
-        # YOLOv8 Inference TANPA filter class (detect all)
-        # Ini penting agar semua kendaraan terdeteksi
         results = self.model.track(
             frame,
             persist=True,
             verbose=False,
-            conf=0.25,  # Turunkan threshold untuk deteksi lebih sensitif
-            iou=0.5,
+            conf=0.3,
+            iou=0.45,
             tracker="bytetrack.yaml",
-            # HAPUS classes filter agar detect semua
             device=self.device,
             half=True if self.device == 'cuda' else False,
-            agnostic_nms=True
+            agnostic_nms=True,
+            max_det=100,
+            classes=None,
+            imgsz=640
         )
         
         annotated_frame = frame.copy()
@@ -380,7 +415,6 @@ class CCTVAnalytics:
                 original_class = class_name
                 class_name = self.normalize_class_name(class_name)
                 
-                # Update statistics
                 self.detection_stats[original_class] += 1
                 
                 cx = int((box[0] + box[2]) / 2)
@@ -398,29 +432,26 @@ class CCTVAnalytics:
                 # Draw trajectory
                 points = np.array(list(self.track_history[track_id]), dtype=np.int32)
                 if len(points) > 1:
-                    cv2.polylines(annotated_frame, [points], False, (0, 255, 255), 2)
+                    cv2.polylines(annotated_frame, [points], False, (0, 255, 255), 1)
                 
-                # Speed estimation - Check di semua speed regions
+                # Speed estimation dengan kalibrasi FIXED
                 speed = self.calculate_speed(track_id, current_pos, current_time)
                 
                 if speed is not None:
                     for region in self.speed_regions:
-                        # Cek apakah kendaraan ada di dalam region ini
                         if cv2.pointPolygonTest(region['coords'], current_pos, False) >= 0:
                             region_name = region['name']
                             speed_limit = region['speed_limit']
                             
-                            # Cek pelanggaran speed
                             if speed > speed_limit and track_id not in self.speed_violations[region_name]:
                                 self.capture_evidence(annotated_frame, region_name, class_name, track_id, speed, "SPEED")
                                 self.speed_violations[region_name].add(track_id)
                                 self.speed_violations_count[class_name] += 1
                             
-                            # Display speed dengan warna
                             speed_color = (0, 255, 0) if speed <= speed_limit else (0, 0, 255)
                             cv2.putText(annotated_frame, f"{speed:.1f} km/h", (cx-30, cy-30),
                                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, speed_color, 2)
-                            break  # Hanya proses di region pertama yang cocok
+                            break
                 
                 # Line crossing detection
                 for line in self.counting_lines:
@@ -456,12 +487,12 @@ class CCTVAnalytics:
                             cv2.rectangle(annotated_frame, (int(box[0]), int(box[1])),
                                         (int(box[2]), int(box[3])), (0, 0, 255), 4)
                 
-                # Draw bounding box - WARNA BERBEDA PER TIPE
+                # Draw bounding box
                 box_colors = {
-                    'motorcycle': (0, 255, 0),    # Hijau
-                    'car': (255, 0, 0),            # Biru
-                    'truck': (0, 165, 255),        # Orange
-                    'bus': (147, 20, 255)          # Pink
+                    'motorcycle': (0, 255, 0),
+                    'car': (255, 0, 0),
+                    'truck': (0, 165, 255),
+                    'bus': (147, 20, 255)
                 }
                 box_color = box_colors.get(class_name, (255, 255, 255))
                 
@@ -478,19 +509,6 @@ class CCTVAnalytics:
             for tid in tracked_in_timer:
                 if tid not in current_frame_ids_in_zone[zone_name]:
                     del self.stop_timers[zone_name][tid]
-        
-        # FPS calculation
-        fps = 1.0 / (time.time() - start_time)
-        self.fps_history.append(fps)
-        avg_fps = sum(self.fps_history) / len(self.fps_history)
-        
-        # Display info dengan detection count
-        cv2.putText(annotated_frame, f"FPS: {avg_fps:.1f}", (10, 30),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        cv2.putText(annotated_frame, f"Detected: {len(track_ids) if results[0].boxes.id is not None else 0} objects", 
-                   (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        cv2.putText(annotated_frame, f"Device: {self.device.upper()}", 
-                   (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
         
         return annotated_frame
 
@@ -509,28 +527,66 @@ class CCTVAnalytics:
     def run(self):
         cap = cv2.VideoCapture(self.stream_url)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        
         print("\n" + "="*60)
         print("ETLE System Started")
         print("="*60)
         print(f"Device: {self.device.upper()}")
         print(f"Model: {self.model.model_name if hasattr(self.model, 'model_name') else 'YOLOv8'}")
+        print(f"Speed Calibration: {self.PIXEL_TO_METER:.1f} pixels/meter")
+        print(f"Target FPS Limit: {self.target_fps if self.target_fps > 0 else 'Unlimited'}")
         print(f"Features: Speed Detection, Line Counting, Heatmap, Trajectory")
         print("="*60 + "\n")
         
+        frame_count = 0
+        
         while True:
+            # Mulai timer untuk FPS limiter
+            frame_start_time = time.time()
+            
             ret, frame = cap.read()
             if not ret:
                 print("⚠️ Stream disconnected, reconnecting...")
                 cap.release()
                 time.sleep(2)
                 cap = cv2.VideoCapture(self.stream_url)
+                # cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 continue
             
             frame = cv2.resize(frame, (1280, 720))
             self.check_time_shift()
+            
+            # Process frame
             processed_frame = self.process_frame(frame)
+            
+            # FPS calculation
+            frame_process_time = time.time() - frame_start_time
+            current_fps = 1.0 / frame_process_time if frame_process_time > 0 else 0
+            self.fps_history.append(current_fps)
+            avg_fps = sum(self.fps_history) / len(self.fps_history)
+            
+            # Display info
+            cv2.putText(processed_frame, f"FPS: {avg_fps:.1f}", (10, 30),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.putText(processed_frame, f"Device: {self.device.upper()}", 
+                       (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            
             cv2.imshow("ETLE Violation System", processed_frame)
             
+            # FPS LIMITER
+            if self.target_fps > 0:
+                elapsed = time.time() - frame_start_time
+                sleep_time = self.frame_time_target - elapsed
+                
+                if sleep_time > 0:
+                    time.sleep(sleep_time)
+            
+            # GPU cache cleanup setiap 100 frame
+            frame_count += 1
+            if self.device == 'cuda' and frame_count % 100 == 0:
+                torch.cuda.empty_cache()
+            
+            # waitKey untuk FPS control
             if cv2.waitKey(1) & 0xFF == ord('q'):
                 self.save_log()
                 self.save_heatmap()
