@@ -34,7 +34,7 @@ class CCTVAnalytics:
         self.model.to(self.device)
         
         # IMPORTANT: Print semua class names yang tersedia di model
-        print("\n📋 Available classes in model:")
+        print("Available classes in model:")
         for idx, name in self.model.names.items():
             print(f"   Class {idx}: {name}")
         print()
@@ -59,12 +59,12 @@ class CCTVAnalytics:
         # Setup Zones
         self.zones = [
             {
-                'name': 'RHK_Motor',
+                'name': 'RHK_Motor_1',
                 'color': (0, 255, 0),
                 'min_stop_time': 10.0,
                 'forbidden_classes': ['bus', 'car', 'jeep', 'pickup', 'truck', 'van'],
                 'coords': np.array([
-                    [717, 290], [814, 304], [652, 446], [546, 318]
+                    [717, 290], [814, 304], [788, 326], [824, 336], [864, 311], [1031, 336], [943, 504], [652, 446], [652, 446], [546, 318]
                 ], np.int32)
             },
             {
@@ -73,7 +73,7 @@ class CCTVAnalytics:
                 'min_stop_time': 10.0,
                 'forbidden_classes': vehicle_keywords,
                 'coords': np.array([
-                    [652, 446], [546, 318], [436, 324], [545, 521]
+                    [546, 318], [652, 446], [943, 504], [937, 583], [545, 521], [436, 324]
                 ], np.int32)
             },
             {
@@ -82,29 +82,11 @@ class CCTVAnalytics:
                 'min_stop_time': 10.0,
                 'forbidden_classes': ['bus', 'car', 'jeep', 'pickup', 'truck', 'van'],
                 'coords': np.array([
-                    [864, 311], [1031, 336], [943, 504], [652, 446]
-                ], np.int32)
-            },
-            {
-                'name': 'VIOLATION_LINE_2',
-                'color': (0, 0, 255),
-                'min_stop_time': 10.0,
-                'forbidden_classes': vehicle_keywords,
-                'coords': np.array([
-                    [652, 446], [943, 504], [937, 583], [545, 521]
-                ], np.int32)
-            },
-            {
-                'name': 'RHK_Motor_3',
-                'color': (0, 255, 0),
-                'min_stop_time': 10.0,
-                'forbidden_classes': ['bus', 'car', 'jeep', 'pickup', 'truck', 'van'],
-                'coords': np.array([
                     [2, 272], [210, 310], [50, 404], [4, 359]
                 ], np.int32)
             },
             {
-                'name': 'VIOLATION_LINE_3',
+                'name': 'VIOLATION_LINE_2',
                 'color': (0, 0, 255),
                 'min_stop_time': 10.0,
                 'forbidden_classes': vehicle_keywords,
@@ -126,8 +108,18 @@ class CCTVAnalytics:
         # Line Counting
         self.counting_lines = [
             {
-                'name': 'Main_Entry',
+                'name': 'Main_Entry_1',
                 'line': [(717, 290), (1031, 336)],
+                'color': (255, 255, 0)
+            },
+            {
+                'name': 'Main_Entry_2',
+                'line': [(1031, 336), (1114, 315)],
+                'color': (255, 255, 0)
+            },
+            {
+                'name': 'Main_Entry_3',
+                'line': [(298, 324), (146, 438)],
                 'color': (255, 255, 0)
             }
         ]
@@ -136,7 +128,7 @@ class CCTVAnalytics:
         self.speed_regions = [
             {
                 'name': 'Speed_Zone_Main',
-                'speed_limit': 40,  # km/h
+                'speed_limit': 60,  # km/h
                 'color': (255, 105, 180),  # Pink
                 'coords': np.array([
                     [4, 359], [545, 521], [937, 583], [1273, 613], [1273, 712], [316, 713], [2, 591]
@@ -518,7 +510,7 @@ class CCTVAnalytics:
         cap = cv2.VideoCapture(self.stream_url)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         print("\n" + "="*60)
-        print("🚀 ETLE System Started")
+        print("ETLE System Started")
         print("="*60)
         print(f"Device: {self.device.upper()}")
         print(f"Model: {self.model.model_name if hasattr(self.model, 'model_name') else 'YOLOv8'}")
