@@ -1,0 +1,82 @@
+TIPS UNTUK TRAINING YANG BAIK:
+
+1. DATA COLLECTION:
+   === CCTV ===
+   - Collect frames di berbagai waktu (pagi, siang, malam)
+   - Capture kondisi berbeda (hujan, cerah, macet, sepi)
+   - Minimal 500-1000 images per class
+   
+   === GAMING ===
+   - Collect dari berbagai map (urban, desert, snow)
+   - Berbagai mode gameplay (person, vehicle)
+   - Berbagai kondisi (day, night, weather effects)
+   - Capture berbagai pose (prone, crouch, standing, jumping)
+   - Include muzzle flash, explosions, smoke effects
+   - Minimal 1000-2000 images untuk gaming (lebih complex)
+   
+2. ANNOTATION:
+   - Konsisten dalam bounding box
+   - Pastikan semua object terannotate
+   - Double check annotation quality
+   
+   === GAMING SPECIFIC ===
+   - Annotate partial persons (behind cover)
+   - Include distant/small persons (far range)
+   - Label different classes: persons, vehicle, aircraft
+   - Consider pose labels jika diperlukan
+   
+3. DATASET SPLIT:
+   - Train: 80%
+   - Validation: 20%
+   - Pastikan distribusi class seimbang
+   
+4. TRAINING PARAMETERS:
+   === CCTV ===
+   - Model: nano/small (butuh realtime FPS tinggi)
+   - Epochs: 100-150
+   - Image size: 640
+   
+   === GAMING ===
+   - Model: small/medium (balance accuracy & speed)
+   - Epochs: 150-200 (lebih complex, butuh lebih banyak training)
+   - Image size: 640-800 (detail penting untuk distant targets)
+   - Batch size: 8-16 (tergantung VRAM)
+   
+5. AUGMENTATION DIFFERENCES:
+   === CCTV (Static Camera) ===
+   - NO rotation (camera tetap)
+   - NO perspective change
+   - LOW translation
+   - HIGH brightness/contrast (day/night)
+   
+   === GAMING (Dynamic FPS Camera) ===
+   - ENABLE rotation (15°) - kamera bergerak cepat
+   - ENABLE shear (5.0) - motion blur
+   - ENABLE perspective (0.0005) - FOV changes
+   - HIGH translation (0.2) - fast movement
+   - ENABLE mixup (0.15) - chaotic scenes, overlapping
+   - HIGH scale (0.9) - zoom/ADS variation
+   
+6. EVALUATION METRICS:
+   === CCTV ===
+   - mAP50: Target 0.7-0.8
+   - mAP50-95: Target 0.5-0.6
+   - FPS: > 30fps critical
+   
+   === GAMING ===
+   - mAP50: Target 0.6-0.75 (acceptable karena fast-paced)
+   - mAP50-95: Target 0.4-0.55
+   - Recall lebih penting dari precision (jangan miss enemies!)
+   - FPS: > 60fps jika untuk real-time aimbot/overlay
+   
+7. DEPLOYMENT:
+   === CCTV ===
+   - Test pada real stream
+   - Monitor FPS dan akurasi
+   - Fine-tune confidence threshold
+   
+   === GAMING ===
+   - Test pada berbagai map/mode
+   - Consider pose detection untuk better accuracy
+   - Optimize untuk real-time jika perlu (TensorRT)
+   - Distance-based confidence threshold

@@ -1,0 +1,10 @@
+Di bawah ini adalah tools yang dapat digunakan untuk melakukan anotasi data:
+1. Label Studio: https://labelstud.io
+2. Roboflow: https://roboflow.com
+
+Format annotation: YOLO format (.txt)
+Setiap baris: <class_id> <x_center> <y_center> <width> <height>
+Semua nilai normalized (0-1)
+
+Setelah proses anotasi data selesai, silakan export sebagai YOLO with Images (atau semacamnya) dari tools,
+kemudian taruh di dalam dataset/folder_dataset_anda

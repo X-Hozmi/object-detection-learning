@@ -1,0 +1,7 @@
+Date,Time_Start,Time_End,Zone_Name,Vehicle_Type,Count,Speed_Violations,Stop_Violations,Line_Crossings
+2026-01-07,10:00,10:59,RHK_Motor,motorcycle,1,0,0,1
+2026-01-07,10:00,10:59,VIOLATION_LINE_1,motorcycle,4,0,0,1
+2026-01-07,10:00,10:59,VIOLATION_LINE_1,car,1,0,0,0
+2026-01-07,10:00,10:59,RHK_Motor_2,motorcycle,2,0,0,1
+2026-01-07,10:00,10:59,VIOLATION_LINE_2,motorcycle,4,0,0,1
+2026-01-07,10:00,10:59,Zebra_Cross,motorcycle,1,0,0,1

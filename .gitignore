@@ -1,0 +1,8 @@
+dataset/
+!yolo_pipeline/dataset/
+cctv/
+object_detection/
+*.mp4
+*.zip
+*.rar
+models/
